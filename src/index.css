@@ -1,0 +1,214 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Design tokens */
+:root {
+  /* Color palette */
+  --bg-base: #0a0815;
+  --bg-surface: #131024;
+  --bg-raised: #1c1832;
+  --accent: #9565e8;
+  --accent-bright: #a77af5;
+  --accent-deep: #7651c9;
+  --text: #f2effa;
+  --text-secondary: #b9b2cb;
+  --text-muted: #827b96;
+  --radius: 12px;
+
+  /* Glassmorphism blur */
+  --backdrop-blur: 16px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.15);
+  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 8px 16px rgba(0, 0, 0, 0.25);
+  --shadow-glow: 0 0 24px rgba(150, 102, 250, 0.25);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--bg-base);
+  color: var(--text);
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- Nightscape: night sky, stars, moon, mountains ---- */
+.nightscape {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 80% at 75% 8%, rgba(43, 30, 87, 0.55) 0%, transparent 60%),
+    linear-gradient(180deg, #06040d 0%, #0e0a1f 45%, #1a1436 78%, #2a2054 100%);
+}
+
+.nightscape .horizon-glow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 42vh;
+  background: radial-gradient(55% 45% at 50% 100%, rgba(155, 101, 232, 0.35), transparent 70%);
+}
+
+.nightscape .moon {
+  position: absolute;
+  top: 9%;
+  right: 13%;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #f4efff, #c9b8f5 55%, #8f7bd8);
+  box-shadow: 0 0 48px 16px rgba(175, 140, 255, 0.3);
+}
+
+.nightscape .star-layer {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat;
+}
+
+.nightscape .stars-far {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.55) 0.7px, transparent 1px);
+  background-size: 110px 110px;
+  opacity: 0.35;
+  animation: twinkle 8s ease-in-out infinite;
+}
+
+.nightscape .stars-near {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.85) 1.1px, transparent 1.6px);
+  background-size: 230px 190px;
+  opacity: 0.55;
+  animation: twinkle 12s ease-in-out -3s infinite;
+}
+
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
+/* Mountain silhouettes: two ridgelines, far ridges lighter/hazier than the
+   front ridge, so the horizon reads as depth rather than one flat shape. */
+.nightscape .mountains {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 30vh;
+  min-height: 180px;
+}
+
+.nightscape .mountains path {
+  transition: opacity 0.4s ease;
+}
+
+/* ---- Scrollbar ---- */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b2745;
+  border-radius: 8px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3d3760;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+/* ---- Component layer ---- */
+@layer components {
+  .card {
+    @apply rounded-xl bg-[var(--bg-surface)] border border-border/60 backdrop-blur-md;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-all duration-200
+      bg-gradient-to-b from-[#a77af5] to-[#7651c9]
+      hover:translate-y-0.5 hover:shadow-md active:translate-y-0.5 disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm transition-all duration-200
+      text-text-secondary hover:text-text;
+    background-color: color-mix(in srgb, var(--bg-raised) 60%, transparent);
+    hover:bg-[var(--bg-raised)];
+  }
+
+  .pill {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs;
+    background-color: color-mix(in srgb, var(--bg-raised) 60%, transparent);
+    color: var(--text);
+  }
+
+  .field {
+    @apply w-full rounded-lg border border-border/40 text-sm text-text px-3 py-2
+      placeholder:text-text-muted focus:outline-none focus:border-accent-deep/60 transition-all duration-200;
+    background-color: color-mix(in srgb, var(--bg-raised) 60%, transparent);
+  }
+
+  .nav-item {
+    @apply flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm
+      text-text transition-all duration-200 hover:text-text;
+    background-color: color-mix(in srgb, var(--bg-raised) 40%, transparent);
+  }
+
+  .nav-item-active {
+    @apply bg-accent-deep/40 text-text;
+  }
+}
+
+/* ---- Text color utilities ---- */
+@layer utilities {
+  .text-text { color: var(--text); }
+  .text-text-secondary { color: var(--text-secondary); }
+  .text-text-muted { color: var(--text-muted); }
+  .shadow-card-text {
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 4px rgba(0, 0, 0, 0.3);
+  }
+}
+
+/* ---- Focus & motion ---- */
+:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+@layer utilities {
+  .shadow-glow {
+    box-shadow: 0 4px 12px rgba(150, 102, 250, 0.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0s !important;
+    transition-duration: 0s !important;
+  }
+}
