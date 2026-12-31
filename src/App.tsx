@@ -1,12 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect, Suspense, lazy } from 'react';
 import { SidebarNav } from './components/SidebarNav';
-import { HomePage } from './pages/HomePage';
-import { MembersPage } from './pages/MembersPage';
-import { JournalPage } from './pages/JournalPage';
-import { SettingsPage } from './pages/SettingsPage';
 import { useVault } from './context/VaultContext';
 import { useMemberStore } from './stores/MemberStore';
-import { FolderOpen } from 'lucide-react';
+import { OnboardingPage } from './pages/OnboardingPage';
 import type { Page } from './types';
 
 import type { Member, JournalEntry } from './types';
@@ -35,7 +31,7 @@ interface AmethystAPI {
 
   // System info
   getCurrentMemberId: () => Promise<string | undefined>;
-  setCurrentMemberId: (id: string) => Promise<void>;
+  setCurrentMemberId: (id: string | undefined) => Promise<void>;
 }
 
 declare global {
@@ -66,10 +62,30 @@ function Nightscape() {
 }
 
 export function App() {
-  const { vaultPath, setVaultPath } = useVault();
+  const { vaultPath, setVaultPath, loading } = useVault();
   const { currentMemberId, setCurrentMemberId } = useMemberStore();
   const [activePage, setActivePage] = useState<Page>('home');
-  const [vaultInput, setVaultInput] = useState('');
+  const [theme, setTheme] = useState<'system' | 'dark' | 'light'>('system');
+
+  // Apply theme to root element
+  useEffect(() => {
+    const html = document.documentElement;
+    switch (theme) {
+      case 'dark':
+        html.classList.remove('light-mode');
+        html.classList.add('dark-mode');
+        break;
+      case 'light':
+        html.classList.remove('dark-mode');
+        html.classList.add('light-mode');
+        break;
+      case 'system':
+        // Remove both classes to let OS preference take over
+        html.classList.remove('dark-mode');
+        html.classList.remove('light-mode');
+        break;
+    }
+  }, [theme]);
 
   const selectVaultFolder = async () => {
     try {
@@ -85,76 +101,46 @@ export function App() {
     }
   };
 
-const openVault = () => {
-    if (vaultInput.trim()) {
-      setVaultPath(vaultInput.trim());
-    }
-  };
+  const HomePageLazy = lazy(() => import('./pages/HomePage'));
+  const MembersPageLazy = lazy(() => import('./pages/MembersPage'));
+  const JournalPageLazy = lazy(() => import('./pages/JournalPage'));
+  const SettingsPageLazy = lazy(() => import('./pages/SettingsPage'));
 
   return (
     <div className="flex min-h-screen bg-base text-text">
       <Nightscape />
 
-      {/* Sidebar */}
-      <SidebarNav
-        currentMemberId={currentMemberId}
-        setCurrentMemberId={setCurrentMemberId}
-        activePage={activePage}
-        setActivePage={setActivePage}
-      />
+      {/* Onboarding page when no vault is selected and not loading */}
+      {!vaultPath ? (
+        <OnboardingPage onVaultSelected={selectVaultFolder} />
+      ) : (
+        <>
+          {/* Sidebar */}
+          <SidebarNav
+            currentMemberId={currentMemberId}
+            setCurrentMemberId={setCurrentMemberId}
+            activePage={activePage}
+            setActivePage={setActivePage}
+          />
 
-      {/* Main content area */}
-      <main className="flex-1 overflow-y-auto">
-        {!vaultPath ? (
-          <div className="flex min-h-screen items-center justify-center p-6">
-            <div className="card max-w-sm w-full p-8 text-center">
-              <div className="mx-auto w-14 h-14 rounded-2xl bg-accent-deep/50 border border-accent-bright/40 shadow-glow flex items-center justify-center mb-5">
-                <FolderOpen className="w-7 h-7 text-accent-bright" />
-              </div>
-              <h2 className="text-xl font-display font-semibold text-text mb-2">
-                Choose your vault folder
-              </h2>
-              <p className="text-sm text-text-muted mb-5 leading-relaxed">
-                Amethyst stores journal entries and member profiles as plain files in
-                a folder you own. Pick a folder to get started.
-              </p>
-              <input
-                type="text"
-                value={vaultInput}
-                onChange={(e) => setVaultInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && openVault()}
-                placeholder="Path, e.g. ~/Documents/Amethyst"
-                autoFocus
-                className="field w-full mb-4"
-              />
-              <button
-                onClick={selectVaultFolder}
-                className="btn-primary w-full mb-2"
-              >
-                Open vault
-              </button>
-              <button
-                onClick={openVault}
-                className="btn-ghost w-full"
-              >
-                Enter path manually
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            {activePage === 'home' && <HomePage setActivePage={setActivePage} />}
-            {activePage === 'journal' && <JournalPage setActivePage={setActivePage} />}
-            {activePage === 'members' && <MembersPage />}
-            {activePage === 'settings' && (
-              <SettingsPage
-                vaultPath={vaultPath ?? ''}
-                onCloseVault={() => setVaultPath(undefined as any)}
-              />
-            )}
-          </>
-        )}
-      </main>
+          {/* Main content area */}
+          <main className="flex-1 overflow-y-auto">
+            <Suspense fallback={<div className="p-6">Loading...</div>}>
+              {activePage === 'home' && <HomePageLazy setActivePage={setActivePage} />}
+              {activePage === 'journal' && <JournalPageLazy setActivePage={setActivePage} />}
+              {activePage === 'members' && <MembersPageLazy />}
+              {activePage === 'settings' && (
+                <SettingsPageLazy
+                  vaultPath={vaultPath ?? ''}
+                  onCloseVault={() => setVaultPath(undefined as any)}
+                  theme={theme}
+                  setTheme={setTheme}
+                />
+              )}
+            </Suspense>
+          </main>
+        </>
+      )}
     </div>
   );
 }

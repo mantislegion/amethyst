@@ -43,10 +43,10 @@ export function MemberSwitcher() {
             onClick={() => setCurrentMemberId(member.id)}
             title={member.name}
             className={`
-              rounded-full border-2 ${member.id === currentMemberId ? 'border-accent-bright' : 'border-border/60'}
-              bg-${member.color}33 text-${member.color}
-              transition-all duration-150 px-3 py-1.5 text-xs font-medium
+              rounded-full border-2 transition-all duration-150 px-3 py-1.5 text-xs font-medium
+              ${member.id === currentMemberId ? 'border-accent-bright' : 'border-border/60'}
             `}
+            style={{ backgroundColor: member.color }}
           >
             {member.emoji}
             <span className="sr-only">{member.name}</span>

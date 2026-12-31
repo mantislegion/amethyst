@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useVault } from '../context/VaultContext';
 import { Plus, Search, Type, Italic, Underline, Link, List, ListOrdered, Image, BookOpen } from 'lucide-react';
 import type { Page, JournalEntry } from '../types';
@@ -31,23 +31,27 @@ function ToolButton({ icon: Icon, onClick, title, active }: { icon: React.Compon
   );
 }
 
-export function JournalPage({ setActivePage }: { setActivePage: (page: Page) => void }) {
-  const { members, currentMemberId, entries: vaultEntries, writeEntry, deleteEntry: deleteVaultEntry } = useVault();
-  const [entries, setEntries] = useState<JournalEntry[]>(vaultEntries || []);
+export default function JournalPage({ setActivePage }: { setActivePage: (page: Page) => void }) {
+  const { members, currentMemberId, entries: vaultEntries, writeEntry, deleteEntry: deleteVaultEntry, getNextEntryId, loadingEntries } = useVault();
+  const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [toolbar, setToolbar] = useState<'idle' | 'editing'>('idle');
 
-  // Sync entries from vault on mount
+  // Sync entries from vault on mount - always sync to avoid stale state
   useEffect(() => {
-    if (vaultEntries && vaultEntries.length > 0) {
-      setEntries(vaultEntries);
-    }
+    setEntries(vaultEntries);
   }, [vaultEntries]);
 
-  const filtered = query.trim()
-    ? entries.filter((e) => (e.title + e.body).toLowerCase().includes(query.toLowerCase()))
-    : entries;
+  // Filter entries by search query (case-insensitive match on title and body)
+  const filtered = useMemo(() => {
+    if (!query.trim()) return entries;
+    const lowerQuery = query.toLowerCase();
+    return entries.filter((e) =>
+      e.title.toLowerCase().includes(lowerQuery) ||
+      (e.body && e.body.toLowerCase().includes(lowerQuery))
+    );
+  }, [entries, query]);
 
   const newEntry = () => {
     const now = new Date().toISOString();
@@ -100,13 +104,19 @@ export function JournalPage({ setActivePage }: { setActivePage: (page: Page) => 
         <div>
           <h2 className="text-xl font-semibold text-text">Journal</h2>
           <p className="text-sm text-text-muted mt-1">
-            {entries.length === 0 ? 'No entries yet.' : `${entries.length} ${entries.length === 1 ? 'entry' : 'entries'} total`}
+            {filtered.length === 0 && !loadingEntries
+              ? 'No entries yet.'
+              : `${filtered.length} ${filtered.length === 1 ? 'entry' : 'entries'} total`}
           </p>
         </div>
         <div className="flex items-center gap-3">
+          <label htmlFor="journal-search" className="sr-only">
+            Search journal entries by title or body
+          </label>
           <div className="relative">
             <Search className="w-4 h-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
+              id="journal-search"
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -120,13 +130,40 @@ export function JournalPage({ setActivePage }: { setActivePage: (page: Page) => 
         </div>
       </header>
 
-      {entries.length === 0 ? (
-        <div className="bg-raised rounded-lg border-2 p-10 text-center">
-          <p className="text-text-muted mb-4">
-            A journal is where the headspace leaves marks. Write an entry to start the record.
-          </p>
-          <button onClick={newEntry} className="btn-primary">Write the first entry</button>
+      {/* Loading state with skeleton */}
+      {loadingEntries ? (
+        <div className="space-y-3">
+          {[...Array(2)].map((_, i) => (
+            <div key={i} className="animate-pulse bg-raised rounded-lg border-2 p-5">
+              <div className="h-4 bg-border/40 rounded w-1/3 mb-3" />
+              <div className="h-3 bg-border/40 rounded w-full mb-2" />
+              <div className="h-3 bg-border/40 rounded w-2/3" />
+            </div>
+          ))}
         </div>
+      ) : filtered.length === 0 ? (
+        query ? (
+          <div className="bg-raised rounded-lg border-2 p-10 text-center">
+            <Search className="w-8 h-8 text-text-muted mx-auto mb-3" />
+            <p className="text-text-muted mb-4">
+              No matches for '<span className="font-medium text-text">{query}</span>'.
+            </p>
+            <p className="text-sm text-text-secondary">
+              Try a different search term or <button
+                onClick={() => setQuery('')}
+                className="underline text-accent-bright hover:text-accent-bright/80"
+              >clear search</button>.
+            </p>
+          </div>
+        ) : (
+          <div className="bg-raised rounded-lg border-2 p-10 text-center">
+            <BookOpen className="w-8 h-8 text-text-muted mx-auto mb-3" />
+            <p className="text-text-muted mb-4">
+              A journal is where the headspace leaves marks. Write an entry to start the record.
+            </p>
+            <button onClick={newEntry} className="btn-primary">Write the first entry</button>
+          </div>
+        )
       ) : (
         <div className="space-y-3">
           {filtered.map((entry) => (

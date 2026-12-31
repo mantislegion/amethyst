@@ -33,4 +33,11 @@ contextBridge.exposeInMainWorld('AmethystAPI', {
 
   // IPC communication
   on: (channel, listener) => ipcRenderer.on(channel, listener),
+
+  // Recent vaults (QOL improvement 1.2)
+  getRecentVaults: () => ipcRenderer.invoke('get-recent-vaults'),
+  recordRecentVault: (path) => ipcRenderer.invoke('record-recent-vault', path),
+
+  // Vault validation (QOL improvement 6.1)
+  validateVault: (path) => ipcRenderer.invoke('validate-vault', path),
 });

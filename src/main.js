@@ -16,12 +16,29 @@ function readVaultConfig() {
     const content = fs.readFileSync(VAULT_CONFIG_FILE, 'utf-8');
     return JSON.parse(content);
   } catch {
-    return { vaultPath: undefined };
+    return { vaultPath: undefined, recentVaults: [] };
   }
 }
 
 function writeVaultConfig(config) {
   fs.writeFileSync(VAULT_CONFIG_FILE, JSON.stringify(config, null, 2));
+}
+
+function getRecentVaults() {
+  const config = readVaultConfig();
+  return config.recentVaults || [];
+}
+
+function recordRecentVault(vaultPath) {
+  const config = readVaultConfig();
+  const recentVaults = config.recentVaults || [];
+
+  // Remove if already present (de-duplicate)
+  const filtered = recentVaults.filter((p) => p !== vaultPath);
+
+  // Prepend new path and cap at 5
+  config.recentVaults = [vaultPath, ...filtered].slice(0, 5);
+  writeVaultConfig(config);
 }
 
 const savedConfig = readVaultConfig();
@@ -222,6 +239,85 @@ ipcMain.handle('get-next-member-id', async () => {
   } catch {
     return 'm-1';
   }
+});
+
+ipcMain.handle('get-current-member-id', async () => {
+  if (!vaultRoot) return undefined;
+  const config = readVaultConfig();
+  return config.currentMemberId;
+});
+
+ipcMain.handle('set-current-member-id', async (_, id) => {
+  if (!vaultRoot) return;
+  const config = readVaultConfig();
+  config.currentMemberId = id;
+  writeVaultConfig(config);
+});
+
+// --- IPC handlers for recent vaults (QOL improvement 1.2) ---
+
+ipcMain.handle('get-recent-vaults', async () => {
+  return getRecentVaults();
+});
+
+ipcMain.handle('record-recent-vault', async (_, vaultPath) => {
+  recordRecentVault(vaultPath);
+});
+
+// --- IPC handler for vault validation (QOL improvement 6.1) ---
+
+ipcMain.handle('validate-vault', async (_, vaultPath) => {
+  // Check if path exists
+  let exists;
+  try {
+    exists = fs.existsSync(vaultPath);
+  } catch {
+    return { valid: false, error: 'Unable to access path' };
+  }
+
+  if (!exists) {
+    return { valid: false, error: 'Path does not exist', isExisting: false };
+  }
+
+  // Check if it's a directory
+  let isDirectory;
+  try {
+    const stats = fs.statSync(vaultPath);
+    isDirectory = stats.isDirectory();
+  } catch {
+    return { valid: false, error: 'Unable to access path' };
+  }
+
+  if (!isDirectory) {
+    return { valid: false, error: 'Path is not a directory', isExisting: false };
+  }
+
+  // Check if directory is empty or has valid vault structure
+  let files;
+  try {
+    files = fs.readdirSync(vaultPath);
+  } catch {
+    return { valid: false, error: 'Unable to read directory' };
+  }
+
+  // Check if empty (fresh vault)
+  if (files.length === 0) {
+    return { valid: true, isExisting: false };
+  }
+
+  // Check for vault structure (.amethyst/members directory)
+  const hasVaultStructure = fs.existsSync(path.join(vaultPath, '.amethyst', 'members'));
+
+  if (hasVaultStructure) {
+    return { valid: true, isExisting: true };
+  }
+
+  // Has files but no vault structure
+  return {
+    valid: false,
+    error: 'Path contains files but is not a valid vault (missing .amethyst/members directory)',
+    isExisting: true,
+  };
 });
 
 // Create the browser window

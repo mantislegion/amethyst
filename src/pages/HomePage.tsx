@@ -14,7 +14,7 @@ function Tag({ text }: { text: string }) {
   );
 }
 
-export function HomePage({ setActivePage }: { setActivePage: (page: Page) => void }) {
+export default function HomePage({ setActivePage }: { setActivePage: (page: Page) => void }) {
   const { members, systemMetadata, loadingMembers } = useVault();
   const membersActive = members.filter((m) => m.status !== 'away').length;
 

@@ -6,6 +6,7 @@ interface VaultContextValue {
   setVaultPath: (path: string) => void;
   systemMetadata: { memberCount: number; totalEntries: number; lastModified: string };
   loadingSystem: boolean;
+  loading: boolean;
   members: Member[];
   loadingMembers: boolean;
   setCurrentMemberId: (id: string | undefined) => void;
@@ -139,7 +140,16 @@ export const VaultProvider = ({ children }: { children: React.ReactNode }) => {
           }
         }
         setMembers(loadedMembers);
-        setCurrentMemberId(loadedMembers[0]?.id);
+
+        // Restore persisted currentMemberId, or fallback to first member
+        let restoredMemberId = undefined;
+        if (api && api.getCurrentMemberId) {
+          restoredMemberId = await api.getCurrentMemberId();
+        }
+        const validMemberId = loadedMembers.find(m => m.id === restoredMemberId)
+          ? restoredMemberId
+          : loadedMembers[0]?.id;
+        setCurrentMemberId(validMemberId);
       } catch (err) {
         console.error('Failed to load members:', err);
         setMembers([]);
@@ -303,15 +313,29 @@ export const VaultProvider = ({ children }: { children: React.ReactNode }) => {
     }
   };
 
+  // Set current member ID with persistence
+  const setCurrentMemberIdWithPersistence = async (id: string | undefined) => {
+    setCurrentMemberId(id);
+    try {
+      const api = (window as any).AmethystAPI;
+      if (api && api.setCurrentMemberId && vaultPath) {
+        await api.setCurrentMemberId(id);
+      }
+    } catch (err) {
+      console.error('Failed to persist current member ID:', err);
+    }
+  };
+
   return (
     <VaultContext.Provider value={{
       vaultPath,
       setVaultPath: setVaultPathAndSave,
       systemMetadata,
       loadingSystem,
+      loading: loadingSystem || loadingMembers || loadingEntries,
       members,
       loadingMembers,
-      setCurrentMemberId,
+      setCurrentMemberId: setCurrentMemberIdWithPersistence,
       currentMemberId,
       readMember: readMemberWrapper,
       writeMember: writeMemberWrapper,

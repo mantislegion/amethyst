@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Moon, Sun, Shield, FolderOpen, Copy, Palette, Monitor } from 'lucide-react';
+import { Moon, Sun, Shield, Copy, Check, X, Monitor } from 'lucide-react';
 
-export function SettingsPage({ vaultPath, onCloseVault }: { vaultPath: string | undefined; onCloseVault: () => void }) {
+export default function SettingsPage({ vaultPath, onCloseVault, theme, setTheme }: { vaultPath: string | undefined; onCloseVault: () => void; theme: 'system' | 'dark' | 'light'; setTheme: (theme: 'system' | 'dark' | 'light') => void }) {
   const [appearance, setAppearance] = useState<'dark' | 'light'>('dark');
-  const [theme, setTheme] = useState<'system' | 'dark' | 'light'>('system');
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   const copyPath = async () => {
     if (navigator.clipboard && vaultPath) {
@@ -15,17 +15,51 @@ export function SettingsPage({ vaultPath, onCloseVault }: { vaultPath: string | 
     }
   };
 
+  const handleClearVault = () => {
+    setShowClearConfirm(false);
+    onCloseVault();
+  };
+
   return (
     <main className="p-6">
       <header className="mb-6 flex items-center justify-between">
         <h2 className="text-xl font-semibold text-text">Settings</h2>
         <button
-          onClick={onCloseVault}
-          className="flex items-center gap-2 text-sm text-text-muted hover:text-text transition-colors"
+          onClick={() => setShowClearConfirm(true)}
+          className="flex items-center gap-2 text-sm text-text-muted hover:text-red-400 transition-colors"
+          aria-label="Clear vault"
         >
-          <FolderOpen className="w-4 h-4" /> Open a different vault
+          <X className="w-4 h-4" /> Clear vault
         </button>
       </header>
+
+      {/* Clear vault confirmation modal */}
+      {showClearConfirm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+          <div className="bg-surface rounded-lg border border-border p-6 w-full max-w-sm mx-4">
+            <h3 className="text-lg font-medium text-text mb-2">Clear vault?</h3>
+            <p className="text-sm text-text-muted mb-4">
+              This will disconnect the current vault. You will need to select a new vault to continue.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowClearConfirm(false)}
+                className="px-3 py-1.5 text-sm text-text-secondary hover:text-text transition-colors"
+                aria-label="Cancel"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleClearVault}
+                className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium text-white bg-red-600 hover:bg-red-700 transition-colors"
+                aria-label="Confirm clear vault"
+              >
+                <X className="w-4 h-4" /> Clear vault
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="space-y-6">
         {/* Vault */}
@@ -55,52 +89,55 @@ export function SettingsPage({ vaultPath, onCloseVault }: { vaultPath: string | 
         <div>
           <h3 className="text-base font-medium text-text mb-3">Appearance</h3>
           <div className="bg-surface rounded-lg border border-border p-4">
-            <p className="text-xs text-text-muted mb-2">Theme</p>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setAppearance('dark')}
-                className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors ${
-                  appearance === 'dark' ? 'bg-accent-deep text-text' : 'bg-raised text-text-secondary hover:text-text'
-                }`}
-              >
-                <Moon className="w-4 h-4" /> Dark
-              </button>
-              <button
-                onClick={() => setAppearance('light')}
-                className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors ${
-                  appearance === 'light' ? 'bg-accent-deep text-text' : 'bg-raised text-text-secondary hover:text-text'
-                }`}
-              >
-                <Sun className="w-4 h-4" /> Light
-              </button>
-            </div>
-
-            {/* Theme thumbnails */}
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              <button
-                onClick={() => setTheme('dark')}
-                className={`rounded-md p-2 transition-colors ${
-                  theme === 'dark' ? 'bg-accent-deep/40 text-text' : 'bg-surface'
-                }`}
-              >
-                <div className="h-8 w-8 rounded-md bg-amethystDark" aria-label="Dark theme preview" />
-              </button>
-              <button
-                onClick={() => setTheme('light')}
-                className={`rounded-md p-2 transition-colors ${
-                  theme === 'light' ? 'bg-accent-deep/40 text-text' : 'bg-surface'
-                }`}
-              >
-                <div className="h-8 w-8 rounded-md bg-amethystLight" aria-label="Light theme preview" />
-              </button>
-              <button
-                onClick={() => setTheme('system')}
-                className={`rounded-md p-2 transition-colors ${
-                  theme === 'system' ? 'bg-accent-deep/40 text-text' : 'bg-surface'
-                }`}
-              >
-                <div className="h-8 w-8 rounded-md bg-amethystSystem" aria-label="System theme preview" />
-              </button>
+            <p className="text-xs text-text-muted mb-3">Theme</p>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-3">
+              <div className="flex gap-1 bg-raised rounded-lg p-1">
+                <button
+                  onClick={() => setTheme('system')}
+                  type="button"
+                  className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors ${
+                    theme === 'system'
+                      ? 'bg-accent-deep text-text'
+                      : 'text-text-secondary hover:text-text'
+                  }`}
+                  aria-pressed={theme === 'system'}
+                  aria-label="System theme"
+                >
+                  <Monitor className="w-4 h-4" />
+                  System
+                </button>
+                <button
+                  onClick={() => setTheme('dark')}
+                  type="button"
+                  className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors ${
+                    theme === 'dark'
+                      ? 'bg-accent-deep text-text'
+                      : 'text-text-secondary hover:text-text'
+                  }`}
+                  aria-pressed={theme === 'dark'}
+                  aria-label="Dark theme"
+                >
+                  <Moon className="w-4 h-4" />
+                  Dark
+                </button>
+                <button
+                  onClick={() => setTheme('light')}
+                  type="button"
+                  className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors ${
+                    theme === 'light'
+                      ? 'bg-accent-deep text-text'
+                      : 'text-text-secondary hover:text-text'
+                  }`}
+                  aria-pressed={theme === 'light'}
+                  aria-label="Light theme"
+                >
+                  <Sun className="w-4 h-4" />
+                  Light
+                </button>
+              </div>
+              <span className="text-xs text-text-muted whitespace-nowrap">
+                Current: <span className="font-medium text-text capitalize">{theme}</span>
+              </span>
             </div>
 
             {/* Accent swatches */}
@@ -130,19 +167,6 @@ export function SettingsPage({ vaultPath, onCloseVault }: { vaultPath: string | 
                 aria-label="Accent: dark purple"
                 className="p-1 rounded transition-colors hover:shadow-lg"
               />
-            </div>
-
-            {/* Use system theme toggle */}
-            <div className="mt-4">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={theme === 'system'}
-                  onChange={() => setTheme('system')}
-                  className="w-4 h-4 rounded border border-border cursor-pointer"
-                />
-                <span className="text-sm text-text">Use system theme</span>
-              </label>
             </div>
           </div>
         </div>

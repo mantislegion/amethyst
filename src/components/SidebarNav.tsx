@@ -105,7 +105,11 @@ export function SidebarNav({
             >
               <span
                 className="w-4 h-4 rounded-full flex items-center justify-center text-[10px]"
-                style={{ backgroundColor: `${member.color}44`, border: `1px solid ${member.color}88` }}
+                style={{
+                  backgroundColor: member.color,
+                  opacity: 0.25,
+                  border: `1px solid ${member.color}`
+                }}
               >
                 {member.emoji}
               </span>
