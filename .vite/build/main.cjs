@@ -832,7 +832,7 @@ function createWindow() {
 	mainWindow.webContents.on("preload-error", (_event, preloadPath, error) => {
 		console.error(`Preload script failed to load (${preloadPath}):`, error);
 	});
-	mainWindow.loadURL("http://localhost:1422");
+	mainWindow.loadURL("http://localhost:1420");
 	if (!electron.app.isPackaged) mainWindow.webContents.openDevTools();
 }
 electron.app.whenReady().then(() => {
