@@ -92,8 +92,23 @@ export function App() {
       const api = (window as any).AmethystAPI;
       if (api && api.selectVaultFolder) {
         const path = await api.selectVaultFolder();
+        console.log('API returned path:', path);
         if (path) {
           setVaultPath(path);
+          console.log('Set vault path to:', path);
+        } else {
+          console.log('Path was undefined/canceled');
+        }
+      } else {
+        console.error('AmethystAPI or selectVaultFolder not available');
+        // Fallback: try direct IPC if API not available
+        try {
+          const { contextBridge } = (window as any).require('electron');
+          if (contextBridge && contextBridge.exposeInMainWorld) {
+            console.log('contextBridge available but AmethystAPI not exposed');
+          }
+        } catch (e) {
+          console.log('No contextBridge fallback available');
         }
       }
     } catch (err) {

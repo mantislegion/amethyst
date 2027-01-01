@@ -21,7 +21,14 @@ function readVaultConfig() {
 }
 
 function writeVaultConfig(config) {
-  fs.writeFileSync(VAULT_CONFIG_FILE, JSON.stringify(config, null, 2));
+  const existing = readVaultConfig();
+  const merged = {
+    ...existing,
+    ...config,
+    recentVaults: config.recentVaults !== undefined ? config.recentVaults : existing.recentVaults,
+    currentMemberId: config.currentMemberId !== undefined ? config.currentMemberId : existing.currentMemberId,
+  };
+  fs.writeFileSync(VAULT_CONFIG_FILE, JSON.stringify(merged, null, 2));
 }
 
 function getRecentVaults() {
@@ -50,12 +57,24 @@ ipcMain.handle('get-saved-vault-path', () => {
   return vaultRoot;
 });
 
-ipcMain.handle('select-vault-folder', async () => {
-  const result = await dialog.showOpenDialog({
+ipcMain.handle('select-vault-folder', async (event) => {
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (!window) {
+    console.error('No BrowserWindow found for select-vault-folder IPC');
+    return undefined;
+  }
+  const result = await dialog.showOpenDialog(window, {
     properties: ['openDirectory'],
     defaultPath: app.getPath('home'),
+    title: 'Select Amethyst Vault Folder',
+    buttonLabel: 'Select Folder',
   });
-  return result.canceled ? undefined : result.filePaths[0];
+  if (result.canceled) {
+    return undefined;
+  }
+  const selectedPath = result.filePaths[0];
+  console.log('Selected vault folder:', selectedPath);
+  return selectedPath;
 });
 
 ipcMain.handle('save-vault-path', async (_, vaultPath) => {
@@ -326,7 +345,7 @@ function createWindow() {
     width: 1200,
     height: 800,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, '.vite', 'build', 'preload.cjs'),
     },
   });
 
