@@ -5,39 +5,17 @@
 !/.gitignore
 !package.json
 !package-lock.json
-!vite.main.config.mjs
-!vite.renderer.config.mjs
+!vite.*.config.mjs
 !tsconfig.json
 !forge.config.mjs
-!.github/workflows/**
-!src/
-!src/App.tsx
-!src/main.js
-!src/preload.js
-!src/index.css
-!src/types.ts
-!src/components/
-!src/components/SidebarNav.tsx
-!src/pages/
-!src/pages/HomePage.tsx
-!src/pages/MembersPage.tsx
-!src/pages/JournalPage.tsx
-!src/pages/SettingsPage.tsx
-!src/pages/subcomponents.tsx
-!src/context/
-!src/context/VaultContext.tsx
-!src/stores/
-!src/stores/MemberStore.tsx
-!src/data/
-!src/data/demo.ts
+!src/**
 !index.html
+!README.md
 
-# Build outputs - these are generated, not tracked in repo
-!dist/
+# Build outputs
+!dist/**
 
-# Allow Electron and dependencies when packaged
-!.asar
-!electron/
+# Dependency tracking
 !node_modules/
 
 # Environment files (user-specific config)
