@@ -345,7 +345,7 @@ function createWindow() {
     width: 1200,
     height: 800,
     webPreferences: {
-      preload: path.join(__dirname, '.vite', 'build', 'preload.cjs'),
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 

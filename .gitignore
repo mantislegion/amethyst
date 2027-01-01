@@ -1,26 +1,33 @@
-# Block everything by default
-*
+# Ignore build and development artifacts
+.vite/
+dist/
+out/
+node_modules/
 
-# But allow these essential files and directories for running the app:
-!/.gitignore
+# Ignore local environment/IDEs and personal files
+.env
+.vscode/
+.idea/
+.DS_Store
+*.log
+
+# Ignore personal scratch/notes files
+prompt.txt
+concept.png
+QOL-IMPROVEMENTS-PLAN.md
+TodoWrite.md
+
+# Keep everything else needed to build/run the app
+!/
+!.*
+!src/
 !package.json
 !package-lock.json
 !vite.*.config.mjs
 !tsconfig.json
 !forge.config.mjs
-!src/**
+!postcss.config.mjs
+!tailwind.config.mjs
 !index.html
 !README.md
-
-# Build outputs
-!dist/**
-
-# Dependency tracking
-!node_modules/
-
-# Environment files (user-specific config)
-!.env.example
-
-# Development tools (optional)
-# .vscode/
-# .idea/
+!types.d.ts
