@@ -1,29 +1,42 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import type { Member, JournalEntry } from '../types';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import type { JournalEntry, Member, SystemMetadata } from '../types';
 
-interface VaultContextValue {
+export interface VaultContextValue {
+  // Vault selection
   vaultPath: string | undefined;
-  setVaultPath: (path: string) => void;
-  systemMetadata: { memberCount: number; totalEntries: number; lastModified: string };
-  loadingSystem: boolean;
-  loading: boolean;
+  /** True until we've checked for a previously opened vault on startup. */
+  initializing: boolean;
+  /** True while the native folder dialog is open. */
+  picking: boolean;
+  /** Human-readable reason the last vault pick failed, if any. */
+  pickerError: string | undefined;
+  /** Opens the native folder dialog. Resolves true if a vault was opened. */
+  selectVaultFolder: () => Promise<boolean>;
+  clearVault: () => Promise<void>;
+
+  // System
+  systemMetadata: SystemMetadata;
+
+  // Members
   members: Member[];
   loadingMembers: boolean;
-  setCurrentMemberId: (id: string | undefined) => void;
   currentMemberId: string | undefined;
+  setCurrentMemberId: (id: string | undefined) => Promise<void>;
   readMember: (id: string) => Promise<Member | null>;
   writeMember: (member: Member) => Promise<void>;
   deleteMember: (id: string) => Promise<void>;
   listMembers: () => Promise<string[]>;
-  // Entry management
+  getNextMemberId: () => Promise<string>;
+
+  // Journal entries
   entries: JournalEntry[];
   loadingEntries: boolean;
+  loading: boolean;
   listEntries: () => Promise<JournalEntry[]>;
   readEntry: (id: string) => Promise<JournalEntry | null>;
   writeEntry: (entry: JournalEntry) => Promise<void>;
   deleteEntry: (id: string) => Promise<void>;
   getNextEntryId: () => Promise<string>;
-  getNextMemberId: () => Promise<string>;
 }
 
 const VaultContext = createContext<VaultContextValue | undefined>(undefined);
@@ -32,325 +45,303 @@ export const useVault = () => {
   return useContext(VaultContext)!;
 };
 
+const NO_BRIDGE_MESSAGE =
+  'Amethyst could not reach its storage layer, so the vault picker is unavailable. ' +
+  'Quit and reopen the app. If this keeps happening, the preload script is missing from the build.';
+
+const emptySystemMetadata = (): SystemMetadata => ({
+  memberCount: 0,
+  totalEntries: 0,
+  lastModified: new Date().toISOString(),
+});
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Throws a readable error instead of crashing on an undefined bridge. */
+function requireApi() {
+  const api = window.AmethystAPI;
+  if (!api) throw new Error(NO_BRIDGE_MESSAGE);
+  return api;
+}
+
 export const VaultProvider = ({ children }: { children: React.ReactNode }) => {
-  const [vaultPath, setVaultPath] = useState<string | undefined>(undefined);
-  const [systemMetadata, setSystemMetadata] = useState<{
-    memberCount: number;
-    totalEntries: number;
-    lastModified: string;
-  }>({
-    memberCount: 0,
-    totalEntries: 0,
-    lastModified: new Date().toISOString(),
-  });
-  const [loadingSystem, setLoadingSystem] = useState(true);
-  const [loadingMembers, setLoadingMembers] = useState(true);
+  const [initializing, setInitializing] = useState(true);
+  const [vaultPath, setVaultPathState] = useState<string | undefined>(undefined);
+  const [picking, setPicking] = useState(false);
+  const [pickerError, setPickerError] = useState<string | undefined>(undefined);
+
+  const [systemMetadata, setSystemMetadata] = useState<SystemMetadata>(emptySystemMetadata);
+
   const [members, setMembers] = useState<Member[]>([]);
-  const [currentMemberId, setCurrentMemberId] = useState<string | undefined>(undefined);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [currentMemberId, setCurrentMemberIdState] = useState<string | undefined>(undefined);
 
-  // Journal entries state
   const [entries, setEntries] = useState<JournalEntry[]>([]);
-  const [loadingEntries, setLoadingEntries] = useState(true);
+  const [loadingEntries, setLoadingEntries] = useState(false);
 
-  // Load saved vault path on initial mount
-  useEffect(() => {
-    const loadSavedPath = async () => {
-      try {
-        const api = (window as any).AmethystAPI;
-        if (api && api.getSavedVaultPath) {
-          const savedPath = await api.getSavedVaultPath();
-          if (savedPath) {
-            setVaultPath(savedPath);
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load saved vault path:', err);
-      }
-    };
-    loadSavedPath();
+  // Re-read members from disk. Used after every write so state can't drift.
+  const refreshMembers = useCallback(async (): Promise<Member[]> => {
+    const api = requireApi();
+    const ids = await api.listMembers();
+    const loaded: Member[] = [];
+    for (const id of ids) {
+      const member = await api.readMember(id);
+      if (member) loaded.push(member);
+    }
+    loaded.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+    setMembers(loaded);
+    return loaded;
   }, []);
 
-  // Set vault path and persist it
-  const setVaultPathAndSave = async (path: string) => {
-    setVaultPath(path);
-    try {
-      const api = (window as any).AmethystAPI;
-      if (api && api.saveVaultPath) {
-        await api.saveVaultPath(path);
-      }
-    } catch (err) {
-      console.error('Failed to save vault path:', err);
-    }
-  };
+  const refreshEntries = useCallback(async (): Promise<JournalEntry[]> => {
+    const loaded = await requireApi().listEntries();
+    setEntries(loaded);
+    return loaded;
+  }, []);
 
-  // Initialize vault and load data when vault path is set
+  // On startup, restore the previously opened vault if there is one.
+  useEffect(() => {
+    let cancelled = false;
+    const restore = async () => {
+      try {
+        const saved = await window.AmethystAPI?.getSavedVaultPath();
+        if (!cancelled && saved) setVaultPathState(saved);
+      } catch (err) {
+        console.error('Failed to read saved vault path:', err);
+      } finally {
+        if (!cancelled) setInitializing(false);
+      }
+    };
+    restore();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load everything from the vault whenever the vault changes.
   useEffect(() => {
     if (!vaultPath) {
-      // No vault path - show vault selection UI
-      setSystemMetadata({
-        memberCount: 0,
-        totalEntries: 0,
-        lastModified: new Date().toISOString(),
-      });
       setMembers([]);
-      setLoadingSystem(false);
-      setLoadingMembers(false);
-      setLoadingEntries(false);
+      setEntries([]);
+      setCurrentMemberIdState(undefined);
+      setSystemMetadata(emptySystemMetadata());
       return;
     }
 
-    const loadData = async () => {
-      // Ensure vault structure exists
-      try {
-        const api = (window as any).AmethystAPI;
-        if (api && api.ensureVaultStructure) {
-          await api.ensureVaultStructure();
-        }
-      } catch (err) {
-        console.error('Failed to ensure vault structure:', err);
+    let cancelled = false;
+    const load = async () => {
+      setLoadingMembers(true);
+      setLoadingEntries(true);
+
+      const api = window.AmethystAPI;
+      if (!api) {
+        console.error(NO_BRIDGE_MESSAGE);
+        setLoadingMembers(false);
+        setLoadingEntries(false);
+        return;
       }
 
-      // Load system metadata
       try {
-        const api = (window as any).AmethystAPI;
-        if (api && api.loadSystemMetadata) {
-          const meta = await api.loadSystemMetadata();
-          setSystemMetadata(meta);
-        }
+        await api.ensureVaultStructure();
+      } catch (err) {
+        console.error('Failed to create vault folders:', err);
+      }
+
+      try {
+        const meta = await api.loadSystemMetadata();
+        if (!cancelled) setSystemMetadata(meta);
       } catch (err) {
         console.error('Failed to load system metadata:', err);
-        setSystemMetadata({
-          memberCount: 0,
-          totalEntries: 0,
-          lastModified: new Date().toISOString(),
-        });
       }
 
-      // Load members from vault
+      let loadedMembers: Member[] = [];
       try {
-        const api = (window as any).AmethystAPI;
-        const loadedMembers: Member[] = [];
-        if (api && api.listMembers) {
-          const memberIds = await api.listMembers();
-          for (const id of memberIds) {
-            if (api.readMember) {
-              const member = await api.readMember(id);
-              if (member) loadedMembers.push(member);
-            }
-          }
-        }
-        setMembers(loadedMembers);
-
-        // Restore persisted currentMemberId, or fallback to first member
-        let restoredMemberId = undefined;
-        if (api && api.getCurrentMemberId) {
-          restoredMemberId = await api.getCurrentMemberId();
-        }
-        const validMemberId = loadedMembers.find(m => m.id === restoredMemberId)
-          ? restoredMemberId
-          : loadedMembers[0]?.id;
-        setCurrentMemberId(validMemberId);
+        loadedMembers = await refreshMembers();
       } catch (err) {
         console.error('Failed to load members:', err);
-        setMembers([]);
       }
 
-      // Load journal entries
       try {
-        const api = (window as any).AmethystAPI;
-        if (api && api.listEntries) {
-          const loadedEntries = await api.listEntries();
-          setEntries(loadedEntries);
+        const saved = await api.getCurrentMemberId();
+        if (!cancelled) {
+          setCurrentMemberIdState(
+            loadedMembers.some((m) => m.id === saved) ? saved : loadedMembers[0]?.id
+          );
         }
       } catch (err) {
+        console.error('Failed to restore current member:', err);
+      }
+
+      try {
+        await refreshEntries();
+      } catch (err) {
         console.error('Failed to load entries:', err);
-        setEntries([]);
       }
 
-      setLoadingSystem(false);
-      setLoadingMembers(false);
-      setLoadingEntries(false);
+      if (!cancelled) {
+        setLoadingMembers(false);
+        setLoadingEntries(false);
+      }
     };
 
-    loadData();
-  }, [vaultPath]);
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [vaultPath, refreshMembers, refreshEntries]);
 
-  // Update system metadata when members change
+  // Keep system.json in sync, debounced. Skipped while loading so that a
+  // partial load can never overwrite the real counts on disk with zeros.
   useEffect(() => {
-    const saveMeta = async () => {
-      if (vaultPath) {
-        try {
-          const memberCount = members.filter((m) => m.status !== 'away').length;
-          const totalEntries = entries.length;
-          await window.AmethystAPI.saveSystemMetadata({
-            memberCount,
-            totalEntries,
-            lastModified: new Date().toISOString(),
-          });
-        } catch (err) {
-          console.error('Failed to save system metadata:', err);
-        }
-      }
-    };
+    if (!vaultPath || loadingMembers || loadingEntries) return;
+    const timer = window.setTimeout(() => {
+      const meta: SystemMetadata = {
+        memberCount: members.filter((m) => m.status !== 'away').length,
+        totalEntries: entries.length,
+        lastModified: new Date().toISOString(),
+      };
+      window.AmethystAPI?.saveSystemMetadata(meta)
+        .then(() => setSystemMetadata(meta))
+        .catch((err) => console.error('Failed to save system metadata:', err));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [members, entries, vaultPath, loadingMembers, loadingEntries]);
 
-    const timer = setTimeout(saveMeta, 1000);
-    return () => clearTimeout(timer);
-  }, [members, entries, vaultPath]);
+  // ---- Vault selection ----
 
-  // Helper functions for entries
-  const listEntriesWrapper = async (): Promise<JournalEntry[]> => {
-    if (!vaultPath) return [];
-    try {
-      return await window.AmethystAPI.listEntries();
-    } catch (err) {
-      console.error('Failed to list entries:', err);
-      return [];
+  const selectVaultFolder = useCallback(async (): Promise<boolean> => {
+    const api = window.AmethystAPI;
+    if (!api) {
+      setPickerError(NO_BRIDGE_MESSAGE);
+      return false;
     }
-  };
 
-  const readEntryWrapper = async (id: string): Promise<JournalEntry | null> => {
-    if (!vaultPath) return null;
+    setPickerError(undefined);
+    setPicking(true);
     try {
-      return await window.AmethystAPI.readEntry(id);
+      const picked = await api.selectVaultFolder();
+      if (!picked) return false; // user cancelled the dialog
+
+      // Persist before switching state, so the main process already has the
+      // new root when the effect above starts loading.
+      await api.saveVaultPath(picked);
+      setVaultPathState(picked);
+      return true;
     } catch (err) {
-      console.error('Failed to read entry:', err);
-      return null;
+      console.error('Failed to open vault folder:', err);
+      setPickerError(`Amethyst couldn't open that folder. ${errorText(err)}`);
+      return false;
+    } finally {
+      setPicking(false);
     }
-  };
+  }, []);
 
-  const writeEntryWrapper = async (entry: JournalEntry): Promise<void> => {
-    if (!vaultPath) return;
+  const clearVault = useCallback(async () => {
     try {
-      await window.AmethystAPI.writeEntry(entry);
-      // Update local state
-      setEntries((prev) => {
-        const existing = prev.find((e) => e.id === entry.id);
-        if (existing) {
-          return prev.map((e) => e.id === entry.id ? entry : e);
-        }
-        return [entry, ...prev];
-      });
+      await window.AmethystAPI?.saveVaultPath(undefined);
     } catch (err) {
-      console.error('Failed to write entry:', err);
+      console.error('Failed to clear saved vault path:', err);
     }
-  };
+    setVaultPathState(undefined);
+  }, []);
 
-  const deleteEntryWrapper = async (id: string): Promise<void> => {
-    if (!vaultPath) return;
+  // ---- Members ----
+
+  const setCurrentMemberId = useCallback(async (id: string | undefined) => {
+    setCurrentMemberIdState(id);
     try {
-      await window.AmethystAPI.deleteEntry(id);
-      setEntries((prev) => prev.filter((e) => e.id !== id));
+      await window.AmethystAPI?.setCurrentMemberId(id);
     } catch (err) {
-      console.error('Failed to delete entry:', err);
+      console.error('Failed to persist current member:', err);
     }
-  };
+  }, []);
 
-  const getNextEntryIdWrapper = async (): Promise<string> => {
-    if (!vaultPath) return 'e-1';
+  const readMember = useCallback(async (id: string) => {
     try {
-      return await window.AmethystAPI.getNextEntryId();
-    } catch (err) {
-      console.error('Failed to get next entry ID:', err);
-      return 'e-1';
-    }
-  };
-
-  // Helper functions for members
-  const readMemberWrapper = async (id: string): Promise<Member | null> => {
-    if (!vaultPath) return null;
-    try {
-      return await window.AmethystAPI.readMember(id);
+      return await requireApi().readMember(id);
     } catch (err) {
       console.error('Failed to read member:', err);
       return null;
     }
-  };
+  }, []);
 
-  const writeMemberWrapper = async (member: Member): Promise<void> => {
-    if (!vaultPath) return;
-    try {
-      await window.AmethystAPI.writeMember(member);
-      // Update local state
-      setMembers((prev) => {
-        const existing = prev.find((m) => m.id === member.id);
-        if (existing) {
-          return prev.map((m) => m.id === member.id ? member : m);
-        }
-        return [member, ...prev];
-      });
-    } catch (err) {
-      console.error('Failed to write member:', err);
-    }
-  };
-
-  const deleteMemberWrapper = async (id: string): Promise<void> => {
-    if (!vaultPath) return;
-    try {
-      await window.AmethystAPI.deleteMember(id);
-      setMembers((prev) => prev.filter((m) => m.id !== id));
-    } catch (err) {
-      console.error('Failed to delete member:', err);
-    }
-  };
-
-  const listMembersWrapper = async (): Promise<string[]> => {
-    if (!vaultPath) return [];
-    try {
-      return await window.AmethystAPI.listMembers();
-    } catch (err) {
-      console.error('Failed to list members:', err);
-      return [];
-    }
-  };
-
-  const getNextMemberIdWrapper = async (): Promise<string> => {
-    if (!vaultPath) return 'm-1';
-    try {
-      return await window.AmethystAPI.getNextMemberId();
-    } catch (err) {
-      console.error('Failed to get next member ID:', err);
-      return 'm-1';
-    }
-  };
-
-  // Set current member ID with persistence
-  const setCurrentMemberIdWithPersistence = async (id: string | undefined) => {
-    setCurrentMemberId(id);
-    try {
-      const api = (window as any).AmethystAPI;
-      if (api && api.setCurrentMemberId && vaultPath) {
-        await api.setCurrentMemberId(id);
-      }
-    } catch (err) {
-      console.error('Failed to persist current member ID:', err);
-    }
-  };
-
-  return (
-    <VaultContext.Provider value={{
-      vaultPath,
-      setVaultPath: setVaultPathAndSave,
-      systemMetadata,
-      loadingSystem,
-      loading: loadingSystem || loadingMembers || loadingEntries,
-      members,
-      loadingMembers,
-      setCurrentMemberId: setCurrentMemberIdWithPersistence,
-      currentMemberId,
-      readMember: readMemberWrapper,
-      writeMember: writeMemberWrapper,
-      deleteMember: deleteMemberWrapper,
-      listMembers: listMembersWrapper,
-      getNextMemberId: getNextMemberIdWrapper,
-      entries,
-      loadingEntries,
-      listEntries: listEntriesWrapper,
-      readEntry: readEntryWrapper,
-      writeEntry: writeEntryWrapper,
-      deleteEntry: deleteEntryWrapper,
-      getNextEntryId: getNextEntryIdWrapper,
-    }}>
-      {children}
-    </VaultContext.Provider>
+  const writeMember = useCallback(
+    async (member: Member) => {
+      await requireApi().writeMember(member);
+      await refreshMembers();
+    },
+    [refreshMembers]
   );
+
+  const deleteMember = useCallback(
+    async (id: string) => {
+      await requireApi().deleteMember(id);
+      await refreshMembers();
+      if (currentMemberId === id) await setCurrentMemberId(undefined);
+    },
+    [refreshMembers, currentMemberId, setCurrentMemberId]
+  );
+
+  const listMembers = useCallback(async () => requireApi().listMembers(), []);
+  const getNextMemberId = useCallback(async () => requireApi().getNextMemberId(), []);
+
+  // ---- Journal entries ----
+
+  const listEntries = useCallback(async () => refreshEntries(), [refreshEntries]);
+
+  const readEntry = useCallback(async (id: string) => {
+    try {
+      return await requireApi().readEntry(id);
+    } catch (err) {
+      console.error('Failed to read entry:', err);
+      return null;
+    }
+  }, []);
+
+  const writeEntry = useCallback(
+    async (entry: JournalEntry) => {
+      await requireApi().writeEntry(entry);
+      await refreshEntries();
+    },
+    [refreshEntries]
+  );
+
+  const deleteEntry = useCallback(
+    async (id: string) => {
+      await requireApi().deleteEntry(id);
+      await refreshEntries();
+    },
+    [refreshEntries]
+  );
+
+  const getNextEntryId = useCallback(async () => requireApi().getNextEntryId(), []);
+
+  const value: VaultContextValue = {
+    vaultPath,
+    initializing,
+    picking,
+    pickerError,
+    selectVaultFolder,
+    clearVault,
+    systemMetadata,
+    members,
+    loadingMembers,
+    currentMemberId,
+    setCurrentMemberId,
+    readMember,
+    writeMember,
+    deleteMember,
+    listMembers,
+    getNextMemberId,
+    entries,
+    loadingEntries,
+    loading: loadingMembers || loadingEntries,
+    listEntries,
+    readEntry,
+    writeEntry,
+    deleteEntry,
+    getNextEntryId,
+  };
+
+  return <VaultContext.Provider value={value}>{children}</VaultContext.Provider>;
 };

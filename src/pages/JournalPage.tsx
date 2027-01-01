@@ -1,103 +1,194 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useVault } from '../context/VaultContext';
-import { Plus, Search, Type, Italic, Underline, Link, List, ListOrdered, Image, BookOpen } from 'lucide-react';
-import type { Page, JournalEntry } from '../types';
+import { Plus, Search, BookOpen } from 'lucide-react';
+import type { JournalEntry } from '../types';
+
+const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function Tag({ text }: { text: string }) {
   return (
-    <span
-      className="pill"
-      style={{ backgroundColor: 'var(--accent-deep)', color: 'var(--text)' }}
-    >
+    <span className="pill" style={{ backgroundColor: 'var(--accent-deep)', color: 'var(--text)' }}>
       {text}
     </span>
   );
 }
 
-function ToolButton({ icon: Icon, onClick, title, active }: { icon: React.ComponentType; onClick: () => void; title: string; active?: boolean }) {
-  return (
-    <button
-      onClick={onClick}
-      title={title}
-      className={`
-        rounded-md bg-surface border border-border/60 px-2.5 py-1.5 text-xs text-text-secondary hover:text-text hover:bg-raised/70 transition-colors
-        ${active ? 'bg-accent-deep/40 text-text' : ''}
-      `}
-    >
-      <span className="w-3.5 h-3.5 flex items-center justify-center">
-        <Icon />
-      </span>
-    </button>
-  );
-}
+export default function JournalPage() {
+  const {
+    members,
+    currentMemberId,
+    entries,
+    loadingEntries,
+    writeEntry,
+    deleteEntry,
+    getNextEntryId,
+  } = useVault();
 
-export default function JournalPage({ setActivePage }: { setActivePage: (page: Page) => void }) {
-  const { members, currentMemberId, entries: vaultEntries, writeEntry, deleteEntry: deleteVaultEntry, getNextEntryId, loadingEntries } = useVault();
-  const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [query, setQuery] = useState('');
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [toolbar, setToolbar] = useState<'idle' | 'editing'>('idle');
+  // The entry being edited, either a new unsaved one or an existing one.
+  const [draft, setDraft] = useState<JournalEntry | null>(null);
+  const [isNew, setIsNew] = useState(false);
+  const [tagText, setTagText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | undefined>(undefined);
 
-  // Sync entries from vault on mount - always sync to avoid stale state
-  useEffect(() => {
-    setEntries(vaultEntries);
-  }, [vaultEntries]);
-
-  // Filter entries by search query (case-insensitive match on title and body)
   const filtered = useMemo(() => {
     if (!query.trim()) return entries;
-    const lowerQuery = query.toLowerCase();
-    return entries.filter((e) =>
-      e.title.toLowerCase().includes(lowerQuery) ||
-      (e.body && e.body.toLowerCase().includes(lowerQuery))
+    const q = query.toLowerCase();
+    return entries.filter(
+      (e) => e.title.toLowerCase().includes(q) || (e.body && e.body.toLowerCase().includes(q))
     );
   }, [entries, query]);
-
-  const newEntry = () => {
-    const now = new Date().toISOString();
-    setEditingId('new');
-    const newEntry: JournalEntry = {
-      id: `e-${Date.now()}`,
-      title: '',
-      body: '',
-      memberId: currentMemberId,
-      tags: [],
-      createdAt: now,
-      updatedAt: now,
-    };
-    // Add to state (will be saved when editing is confirmed)
-    setEntries((prev) => [newEntry, ...prev]);
-    setEditingId('new');
-    setToolbar('editing');
-  };
-
-  const saveEntry = (id: string) => {
-    const entryToSave = entries.find((e) => e.id === id);
-    if (entryToSave) {
-      const updatedEntry = {
-        ...entryToSave,
-        updatedAt: new Date().toISOString(),
-        tags: entryToSave.tags || [],
-      };
-      writeEntry(updatedEntry);
-      setEntries((prev) =>
-        prev.map((e) => (e.id === id ? updatedEntry : e))
-      );
-    }
-    setEditingId(null);
-    setToolbar('idle');
-  };
-
-  const deleteEntry = async (id: string) => {
-    setEntries((prev) => prev.filter((e) => e.id !== id));
-    if (editingId === id) setEditingId(null);
-    // Delete from vault
-    await deleteVaultEntry(id);
-  };
 
   const memberName = (id: string | undefined) =>
     id ? members.find((m) => m.id === id)?.name ?? 'Unknown' : 'System';
 
+  const openNew = async () => {
+    setError(undefined);
+    try {
+      const id = await getNextEntryId();
+      const now = new Date().toISOString();
+      setDraft({
+        id,
+        title: '',
+        body: '',
+        memberId: currentMemberId,
+        tags: [],
+        createdAt: now,
+        updatedAt: now,
+      });
+      setTagText('');
+      setIsNew(true);
+    } catch (err) {
+      setError(`Couldn't start a new entry: ${errorMessage(err)}`);
+    }
+  };
+
+  const openEdit = (entry: JournalEntry) => {
+    setError(undefined);
+    setDraft({ ...entry });
+    setTagText((entry.tags ?? []).join(', '));
+    setIsNew(false);
+  };
+
+  const closeEditor = () => {
+    setDraft(null);
+    setError(undefined);
+  };
+
+  const save = async () => {
+    if (!draft) return;
+    const title = draft.title.trim();
+    if (!title && !draft.body.trim()) {
+      setError('Add a title or some text before saving.');
+      return;
+    }
+    const tags = tagText
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    setSaving(true);
+    setError(undefined);
+    try {
+      await writeEntry({ ...draft, title, tags, updatedAt: new Date().toISOString() });
+      setDraft(null);
+    } catch (err) {
+      setError(`Couldn't save this entry: ${errorMessage(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (id: string) => {
+    if (!window.confirm('Delete this entry? This cannot be undone.')) return;
+    setError(undefined);
+    try {
+      await deleteEntry(id);
+      if (draft?.id === id) setDraft(null);
+    } catch (err) {
+      setError(`Couldn't delete this entry: ${errorMessage(err)}`);
+    }
+  };
+
+  // ---- Editor ----
+  if (draft) {
+    return (
+      <main className="p-6 serif">
+        <header className="flex items-center justify-between mb-6">
+          <h2 className="text-xl font-semibold text-text">{isNew ? 'New entry' : 'Edit entry'}</h2>
+          <div className="flex items-center gap-2">
+            <button onClick={closeEditor} disabled={saving} className="btn-ghost">
+              Cancel
+            </button>
+            <button onClick={save} disabled={saving} className="btn-primary">
+              {saving ? 'Saving…' : 'Save entry'}
+            </button>
+          </div>
+        </header>
+
+        {error && (
+          <p role="alert" className="mb-4 text-sm text-red-400">
+            {error}
+          </p>
+        )}
+
+        <div className="space-y-4 max-w-2xl">
+          <label className="block">
+            <span className="text-xs text-text-muted">Title</span>
+            <input
+              autoFocus
+              value={draft.title}
+              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+              placeholder="Untitled"
+              className="field mt-1"
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block">
+              <span className="text-xs text-text-muted">Written by</span>
+              <select
+                value={draft.memberId ?? ''}
+                onChange={(e) => setDraft({ ...draft, memberId: e.target.value || undefined })}
+                className="field mt-1"
+              >
+                <option value="">System</option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block">
+              <span className="text-xs text-text-muted">Tags (comma-separated)</span>
+              <input
+                value={tagText}
+                onChange={(e) => setTagText(e.target.value)}
+                placeholder="reflection, work"
+                className="field mt-1"
+              />
+            </label>
+          </div>
+
+          <label className="block">
+            <span className="text-xs text-text-muted">Entry</span>
+            <textarea
+              value={draft.body}
+              onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+              rows={14}
+              placeholder="Write freely…"
+              className="field mt-1 min-h-[240px] resize-y"
+            />
+          </label>
+        </div>
+      </main>
+    );
+  }
+
+  // ---- List ----
   return (
     <main className="p-6 serif">
       <header className="flex items-center justify-between mb-6">
@@ -124,13 +215,18 @@ export default function JournalPage({ setActivePage }: { setActivePage: (page: P
               className="rounded-md bg-raised border border-border text-sm text-text pl-9 pr-3 py-2 w-64 placeholder:text-text-muted focus:outline-none focus:border-accent-bright"
             />
           </div>
-          <button onClick={newEntry} className="btn-primary flex items-center gap-2">
+          <button onClick={openNew} className="btn-primary flex items-center gap-2">
             <Plus className="w-4 h-4" /> New entry
           </button>
         </div>
       </header>
 
-      {/* Loading state with skeleton */}
+      {error && (
+        <p role="alert" className="mb-4 text-sm text-red-400">
+          {error}
+        </p>
+      )}
+
       {loadingEntries ? (
         <div className="space-y-3">
           {[...Array(2)].map((_, i) => (
@@ -149,10 +245,14 @@ export default function JournalPage({ setActivePage }: { setActivePage: (page: P
               No matches for '<span className="font-medium text-text">{query}</span>'.
             </p>
             <p className="text-sm text-text-secondary">
-              Try a different search term or <button
+              Try a different search term or{' '}
+              <button
                 onClick={() => setQuery('')}
                 className="underline text-accent-bright hover:text-accent-bright/80"
-              >clear search</button>.
+              >
+                clear search
+              </button>
+              .
             </p>
           </div>
         ) : (
@@ -161,7 +261,9 @@ export default function JournalPage({ setActivePage }: { setActivePage: (page: P
             <p className="text-text-muted mb-4">
               A journal is where the headspace leaves marks. Write an entry to start the record.
             </p>
-            <button onClick={newEntry} className="btn-primary">Write the first entry</button>
+            <button onClick={openNew} className="btn-primary">
+              Write the first entry
+            </button>
           </div>
         )
       ) : (
@@ -176,73 +278,33 @@ export default function JournalPage({ setActivePage }: { setActivePage: (page: P
               </header>
 
               {entry.body && (
-                <p className="text-sm text-text-secondary mt-1 line-clamp-3 whitespace-pre-wrap max-h-40">
+                <p className="text-sm text-text-secondary whitespace-pre-wrap line-clamp-3">
                   {entry.body}
                 </p>
               )}
 
-              <footer className="flex items-center gap-3 pt-2 border-t border-2">
+              <footer className="flex items-center gap-3 pt-2 border-t-2">
                 <span className="text-xs text-accent-bright">{memberName(entry.memberId)}</span>
-                <div className="flex gap-1.5 text-xs text-text-muted">
-                  {entry.tags?.map((tag: string, i) => (
-                    <Tag key={i} text={tag} />
+                <div className="flex flex-wrap gap-1.5">
+                  {(entry.tags ?? []).map((tag, i) => (
+                    <Tag key={`${tag}-${i}`} text={tag} />
                   ))}
                 </div>
-                <button onClick={() => setEditingId(entry.id)} className="text-xs text-text-muted hover:text-text transition-colors">
-                  Edit
-                </button>
-                <button onClick={() => deleteEntry(entry.id)} className="text-xs text-text-muted hover:text-red-400 transition-colors">
-                  Delete
-                </button>
-              </footer>
-
-              {/* Rich-text toolbar when editing */}
-              {editingId === entry.id && (
-                <div className="mt-3 pt-3 border-t border-2 flex flex-wrap gap-1.5">
-                  <ToolButton
-                    icon={Type}
-                    onClick={() => setToolbar('editing')}
-                    title="Bold"
-                    active={toolbar === 'editing'}
-                  />
-                  <ToolButton
-                    icon={Italic}
-                    onClick={() => setToolbar('editing')}
-                    title="Italic"
-                    active={toolbar === 'editing'}
-                  />
-                  <ToolButton
-                    icon={Underline}
-                    onClick={() => setToolbar('editing')}
-                    title="Underline"
-                    active={toolbar === 'editing'}
-                  />
-                  <ToolButton
-                    icon={Link}
-                    onClick={() => setToolbar('editing')}
-                    title="Link"
-                    active={toolbar === 'editing'}
-                  />
-                  <ToolButton
-                    icon={List}
-                    onClick={() => setToolbar('editing')}
-                    title="Bulleted list"
-                    active={toolbar === 'editing'}
-                  />
-                  <ToolButton
-                    icon={ListOrdered}
-                    onClick={() => setToolbar('editing')}
-                    title="Numbered list"
-                    active={toolbar === 'editing'}
-                  />
-                  <ToolButton
-                    icon={Image}
-                    onClick={() => setToolbar('editing')}
-                    title="Image"
-                    active={toolbar === 'editing'}
-                  />
+                <div className="ml-auto flex items-center gap-3">
+                  <button
+                    onClick={() => openEdit(entry)}
+                    className="text-xs text-text-muted hover:text-text transition-colors"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => remove(entry.id)}
+                    className="text-xs text-text-muted hover:text-red-400 transition-colors"
+                  >
+                    Delete
+                  </button>
                 </div>
-              )}
+              </footer>
             </article>
           ))}
         </div>

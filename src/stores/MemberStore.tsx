@@ -1,34 +1,16 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import type { Member } from '../types';
+import React from 'react';
 import { useVault } from '../context/VaultContext';
 
-interface MemberStoreValue {
-  members: Member[];
-  setMembers: (members: Member[]) => void;
-  currentMemberId: string | undefined;
-  setCurrentMemberId: (id: string | undefined) => Promise<void>;
-}
-
-const MemberStore = createContext<MemberStoreValue | undefined>(undefined);
-
+/**
+ * Members now live in VaultProvider, which re-reads them from disk after every
+ * write. This hook exposes the same shape the sidebar and subcomponents use.
+ * Previously this store copied the member list once at mount, so the sidebar
+ * never showed members that loaded later.
+ */
 export const useMemberStore = () => {
-  return useContext(MemberStore)!;
+  const { members, currentMemberId, setCurrentMemberId } = useVault();
+  return { members, currentMemberId, setCurrentMemberId };
 };
 
-export const MemberProvider = ({ children }: { children: React.ReactNode }) => {
-  const { members: vaultMembers, setCurrentMemberId: setVaultCurrentMemberId, currentMemberId: vaultCurrentMemberId } = useVault();
-
-  // Use vault members if available, otherwise fall back to empty (will show loading state)
-  const [members, setMembers] = useState<Member[]>(vaultMembers || []);
-
-  // Wrapper that persists currentMemberId change to vault (which propagates to VaultContext)
-  const setCurrentMemberIdWrapped = async (id: string | undefined): Promise<void> => {
-    await setVaultCurrentMemberId(id);
-  };
-
-  return (
-    <MemberStore.Provider value={{ members, setMembers, currentMemberId: vaultCurrentMemberId, setCurrentMemberId: setCurrentMemberIdWrapped }}>
-      {children}
-    </MemberStore.Provider>
-  );
-};
+/** Kept so renderer.js doesn't need to change. It no longer holds state. */
+export const MemberProvider = ({ children }: { children: React.ReactNode }) => <>{children}</>;

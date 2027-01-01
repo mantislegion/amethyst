@@ -1,134 +1,39 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useVault } from '../context/VaultContext';
-import { FolderOpen, Moon, Sun, Shield, Copy, Check, LayoutDashboard, BookOpen, Users, Settings, Plus } from 'lucide-react';
+import { FolderOpen, Moon, Shield, Users, BookOpen, Settings } from 'lucide-react';
 
-function Nightscape() {
-  return (
-    <div className="nightscape" aria-hidden="true">
-      <div className="horizon-glow" />
-      <div className="moon" />
-      <div className="star-layer stars-far" />
-      <div className="star-layer stars-near" />
-      <svg className="mountains" viewBox="0 0 1440 320" preserveAspectRatio="none">
-        <path
-          d="M0 320 L0 210 L180 130 L340 190 L520 90 L700 180 L880 110 L1060 200 L1240 140 L1440 220 L1440 320 Z"
-          fill="#241f3d"
-        />
-        <path
-          d="M0 320 L0 260 L220 190 L400 250 L620 160 L840 250 L1040 190 L1260 260 L1440 210 L1440 320 Z"
-          fill="#151228"
-        />
-      </svg>
-    </div>
-  );
-}
+type Step = 'welcome' | 'vault' | 'features';
 
-function Tag({ text }: { text: string }) {
-  return (
-    <span
-      className="pill"
-      style={{ backgroundColor: 'var(--accent-deep)', color: 'var(--text)' }}
-    >
-      {text}
-    </span>
-  );
-}
+export function OnboardingPage({
+  onVaultPickStart,
+  onComplete,
+}: {
+  onVaultPickStart: () => void;
+  onComplete: () => void;
+}) {
+  const { selectVaultFolder, picking, pickerError } = useVault();
+  const [step, setStep] = useState<Step>('welcome');
 
-export function OnboardingPage({ onVaultSelected }: { onVaultSelected: () => void }) {
-  const { vaultPath, setVaultPath, loading } = useVault();
-  const [step, setStep] = useState<'welcome' | 'vault' | 'features' | 'ready'>('welcome');
-  const [theme, setTheme] = useState<'system' | 'dark' | 'light'>('system');
-
-  useEffect(() => {
-    const html = document.documentElement;
-    switch (theme) {
-      case 'dark':
-        html.classList.remove('light-mode');
-        html.classList.add('dark-mode');
-        break;
-      case 'light':
-        html.classList.remove('dark-mode');
-        html.classList.add('light-mode');
-        break;
-      case 'system':
-        html.classList.remove('dark-mode');
-        html.classList.remove('light-mode');
-        break;
-    }
-  }, [theme]);
-
-  const selectVaultFolder = async () => {
-    try {
-      const api = (window as any).AmethystAPI;
-      if (api && api.selectVaultFolder) {
-        const path = await api.selectVaultFolder();
-        console.log('OnboardingAPI returned path:', path);
-        if (path) {
-          setVaultPath(path);
-          setStep('features');
-          console.log('Set vault path and proceeding to features step');
-        } else {
-          console.log('Path was undefined/canceled');
-        }
-      } else {
-        console.error('AmethystAPI or selectVaultFolder not available in OnboardingPage');
-        // Debug: check what's on window
-        console.log('window keys:', Object.keys(window).filter(k => k.includes('Amethyst') || k.includes('electron')).join(', '));
-      }
-    } catch (err) {
-      console.error('Failed to select vault folder:', err);
-    }
+  const openVault = async () => {
+    onVaultPickStart();
+    const opened = await selectVaultFolder();
+    if (opened) setStep('features');
   };
-
-  const proceedToReady = () => {
-    setStep('ready');
-    onVaultSelected();
-  };
-
-  // Initialize vault structure on mount if we have a path
-  useEffect(() => {
-    if (vaultPath) {
-      // Initialize vault structure
-      const api = (window as any).AmethystAPI;
-      if (api && api.ensureVaultStructure) {
-        api.ensureVaultStructure().catch(() => {});
-      }
-    }
-  }, [vaultPath]);
 
   return (
     <main className="flex-1 flex flex-col relative overflow-hidden">
-      <Nightscape />
       <div className="flex-1 p-6 max-w-3xl mx-auto">
-        {step === 'welcome' ? (
-          <OnboardingWelcome onVaultSelected={selectVaultFolder} setStep={setStep} />
-        ) : step === 'vault' ? (
-          <OnboardingVault selectVaultFolder={selectVaultFolder} />
-        ) : step === 'features' ? (
-          <OnboardingFeatures onProceed={proceedToReady} />
-        ) : (
-          <div className="flex flex-col items-center pt-8">
-            <div className="w-16 h-16 rounded-full bg-accent-deep/40 flex items-center justify-center mb-4">
-              <Check className="w-8 h-8 text-accent-bright" />
-            </div>
-            <h2 className="text-3xl font-display font-bold text-text mb-2">All set!</h2>
-            <p className="text-text-secondary mb-6">
-              Amethyst is ready to use. Start by selecting a page from the sidebar, or create your first member or journal entry.
-            </p>
-            <button
-              onClick={() => setStep('features')}
-              className="btn-primary mt-4"
-            >
-              Get started
-            </button>
-          </div>
+        {step === 'welcome' && <OnboardingWelcome onStart={() => setStep('vault')} />}
+        {step === 'vault' && (
+          <OnboardingVault onOpen={openVault} busy={picking} error={pickerError} />
         )}
+        {step === 'features' && <OnboardingFeatures onProceed={onComplete} />}
       </div>
     </main>
   );
 }
 
-function OnboardingWelcome({ onVaultSelected, setStep }: { onVaultSelected: () => void; setStep: (step: 'welcome' | 'vault' | 'features' | 'ready') => void }) {
+function OnboardingWelcome({ onStart }: { onStart: () => void }) {
   return (
     <section className="mt-8 max-w-2xl">
       <h2 className="text-4xl font-display font-bold text-text leading-[1.2] mb-3">
@@ -183,10 +88,7 @@ function OnboardingWelcome({ onVaultSelected, setStep }: { onVaultSelected: () =
       </div>
 
       <div className="mt-8">
-        <button
-          onClick={() => setStep('vault')}
-          className="btn-primary w-full"
-        >
+        <button onClick={onStart} className="btn-primary w-full">
           Get started with a vault folder
         </button>
       </div>
@@ -194,7 +96,15 @@ function OnboardingWelcome({ onVaultSelected, setStep }: { onVaultSelected: () =
   );
 }
 
-function OnboardingVault({ selectVaultFolder }: { selectVaultFolder: () => void }) {
+function OnboardingVault({
+  onOpen,
+  busy,
+  error,
+}: {
+  onOpen: () => void;
+  busy: boolean;
+  error: string | undefined;
+}) {
   return (
     <section className="mt-8 max-w-2xl">
       <h2 className="text-4xl font-display font-bold text-text leading-[1.2] mb-3">
@@ -209,19 +119,19 @@ function OnboardingVault({ selectVaultFolder }: { selectVaultFolder: () => void 
         <div className="mx-auto w-16 h-16 rounded-2xl bg-accent-deep/50 border border-accent-bright/40 shadow-glow flex items-center justify-center mb-6">
           <FolderOpen className="w-8 h-8 text-accent-bright" />
         </div>
-        <h3 className="text-xl font-display font-semibold text-text mb-2">
-          Select a folder
-        </h3>
+        <h3 className="text-xl font-display font-semibold text-text mb-2">Select a folder</h3>
         <p className="text-sm text-text-muted mb-6 leading-relaxed">
           All journal entries, member profiles, and settings will be stored in this folder.
           The folder must be accessible by this application.
         </p>
-        <button
-          onClick={selectVaultFolder}
-          className="btn-primary w-full"
-        >
-          Open vault
+        <button onClick={onOpen} disabled={busy} className="btn-primary w-full">
+          {busy ? 'Opening…' : 'Open vault'}
         </button>
+        {error && (
+          <p role="alert" className="mt-4 text-sm text-red-400 text-left">
+            {error}
+          </p>
+        )}
       </div>
     </section>
   );
@@ -241,7 +151,7 @@ function OnboardingFeatures({ onProceed }: { onProceed: () => void }) {
         <div className="card rounded-xl border-2 bg-raised p-5">
           <div className="flex items-start gap-3">
             <div className="w-8 h-8 rounded-xl bg-accent-deep/30 border border-accent-bright/30 flex items-center justify-center flex-shrink-0">
-              <LayoutDashboard className="w-4 h-4 text-accent-bright" />
+              <Users className="w-4 h-4 text-accent-bright" />
             </div>
             <div>
               <p className="text-sm font-semibold text-text-secondary">Members</p>
@@ -260,7 +170,7 @@ function OnboardingFeatures({ onProceed }: { onProceed: () => void }) {
             <div>
               <p className="text-sm font-semibold text-text-secondary">Journal</p>
               <p className="text-3xl font-bold text-text mt-0.5">
-                Write and organize entries with tags, entries, and rich formatting
+                Write and organize entries with tags and member attribution
               </p>
             </div>
           </div>
@@ -269,7 +179,7 @@ function OnboardingFeatures({ onProceed }: { onProceed: () => void }) {
         <div className="card rounded-xl border-2 bg-raised p-5">
           <div className="flex items-start gap-3">
             <div className="w-8 h-8 rounded-xl bg-accent-deep/30 border border-accent-bright/30 flex items-center justify-center flex-shrink-0">
-              <Users className="w-4 h-4 text-accent-bright" />
+              <Settings className="w-4 h-4 text-accent-bright" />
             </div>
             <div>
               <p className="text-sm font-semibold text-text-secondary">Settings</p>

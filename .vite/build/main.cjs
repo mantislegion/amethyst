@@ -607,267 +607,232 @@ if ((/* @__PURE__ */ __toESM((/* @__PURE__ */ __commonJSMin(((exports, module) =
 	};
 	module.exports = check();
 })))())).default) electron.app.quit();
+var MAX_RECENT_VAULTS = 5;
+var SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/;
 var VAULT_CONFIG_FILE = node_path.default.join(electron.app.getPath("userData"), "vault-config.json");
 function readVaultConfig() {
 	try {
-		const content = node_fs.default.readFileSync(VAULT_CONFIG_FILE, "utf-8");
-		return JSON.parse(content);
+		return JSON.parse(node_fs.default.readFileSync(VAULT_CONFIG_FILE, "utf-8"));
 	} catch {
 		return {
 			vaultPath: void 0,
-			recentVaults: []
+			recentVaults: [],
+			currentMemberId: void 0
 		};
 	}
 }
-function writeVaultConfig(config) {
-	const existing = readVaultConfig();
+function writeVaultConfig(partial) {
 	const merged = {
-		...existing,
-		...config,
-		recentVaults: config.recentVaults !== void 0 ? config.recentVaults : existing.recentVaults,
-		currentMemberId: config.currentMemberId !== void 0 ? config.currentMemberId : existing.currentMemberId
+		...readVaultConfig(),
+		...partial
 	};
+	node_fs.default.mkdirSync(node_path.default.dirname(VAULT_CONFIG_FILE), { recursive: true });
 	node_fs.default.writeFileSync(VAULT_CONFIG_FILE, JSON.stringify(merged, null, 2));
 }
-function getRecentVaults() {
-	return readVaultConfig().recentVaults || [];
+function rememberRecentVault(vaultPath) {
+	const { recentVaults } = readVaultConfig();
+	writeVaultConfig({ recentVaults: [vaultPath, ...(recentVaults || []).filter((p) => p !== vaultPath)].slice(0, MAX_RECENT_VAULTS) });
 }
-function recordRecentVault(vaultPath) {
-	const config = readVaultConfig();
-	config.recentVaults = [vaultPath, ...(config.recentVaults || []).filter((p) => p !== vaultPath)].slice(0, 5);
-	writeVaultConfig(config);
-}
-var vaultRoot = readVaultConfig().vaultPath;
-electron.ipcMain.handle("get-saved-vault-path", () => {
-	return vaultRoot;
-});
-electron.ipcMain.handle("select-vault-folder", async (event) => {
-	const window = electron.BrowserWindow.fromWebContents(event.sender);
-	if (!window) {
-		console.error("No BrowserWindow found for select-vault-folder IPC");
+/** Returns the path if it is an existing directory, otherwise undefined. */
+function existingDirectory(candidate) {
+	if (typeof candidate !== "string" || candidate.length === 0) return void 0;
+	try {
+		return node_fs.default.statSync(candidate).isDirectory() ? candidate : void 0;
+	} catch {
 		return;
 	}
-	const result = await electron.dialog.showOpenDialog(window, {
-		properties: ["openDirectory"],
-		defaultPath: electron.app.getPath("home"),
+}
+var vaultRoot = existingDirectory(readVaultConfig().vaultPath);
+function requireVaultRoot() {
+	if (!vaultRoot) throw new Error("No vault is open.");
+	return vaultRoot;
+}
+function amethystPath(...segments) {
+	return node_path.default.join(requireVaultRoot(), ".amethyst", ...segments);
+}
+function assertSafeId(id) {
+	if (typeof id !== "string" || !SAFE_ID.test(id)) throw new Error(`Invalid id: ${String(id)}`);
+	return id;
+}
+function listJsonIds(dir) {
+	try {
+		return node_fs.default.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).filter((id) => SAFE_ID.test(id));
+	} catch {
+		return [];
+	}
+}
+function readJson(file) {
+	try {
+		return JSON.parse(node_fs.default.readFileSync(file, "utf-8"));
+	} catch {
+		return null;
+	}
+}
+function nextSequentialId(prefix, ids) {
+	const pattern = new RegExp(`^${prefix}-(\\d+)$`);
+	let max = 0;
+	for (const id of ids) {
+		const match = pattern.exec(id);
+		if (match) max = Math.max(max, Number(match[1]));
+	}
+	return `${prefix}-${max + 1}`;
+}
+function defaultSystemMetadata() {
+	return {
+		memberCount: 0,
+		totalEntries: 0,
+		lastModified: (/* @__PURE__ */ new Date()).toISOString()
+	};
+}
+electron.ipcMain.handle("get-saved-vault-path", () => vaultRoot);
+electron.ipcMain.handle("select-vault-folder", async (event) => {
+	const parent = electron.BrowserWindow.fromWebContents(event.sender) ?? void 0;
+	const options = {
 		title: "Select Amethyst Vault Folder",
-		buttonLabel: "Select Folder"
-	});
-	if (result.canceled) return;
-	const selectedPath = result.filePaths[0];
-	console.log("Selected vault folder:", selectedPath);
-	return selectedPath;
+		buttonLabel: "Select Folder",
+		properties: ["openDirectory", "createDirectory"],
+		defaultPath: vaultRoot ?? electron.app.getPath("home")
+	};
+	const result = parent ? await electron.dialog.showOpenDialog(parent, options) : await electron.dialog.showOpenDialog(options);
+	if (result.canceled || result.filePaths.length === 0) return void 0;
+	return result.filePaths[0];
 });
 electron.ipcMain.handle("save-vault-path", async (_, vaultPath) => {
-	vaultRoot = vaultPath;
-	writeVaultConfig({ vaultPath });
-});
-electron.ipcMain.handle("load-system-metadata", async () => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	try {
-		const systemPath = `${vaultRoot}/.amethyst/system.json`;
-		const content = node_fs.default.readFileSync(systemPath, "utf-8");
-		return JSON.parse(content);
-	} catch {
-		return {
-			memberCount: 0,
-			totalEntries: 0,
-			lastModified: (/* @__PURE__ */ new Date()).toISOString()
-		};
-	}
-});
-electron.ipcMain.handle("save-system-metadata", async (_, data) => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const systemPath = `${vaultRoot}/.amethyst/system.json`;
-	node_fs.default.writeFileSync(systemPath, JSON.stringify(data, null, 2));
-});
-electron.ipcMain.handle("ensure-vault-structure", async () => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const dirs = [
-		`${vaultRoot}/.amethyst`,
-		`${vaultRoot}/.amethyst/members`,
-		`${vaultRoot}/.amethyst/attachments`,
-		`${vaultRoot}/.amethyst/entries`,
-		`${vaultRoot}/.amethyst/settings`
-	];
-	for (const dir of dirs) try {
-		node_fs.default.mkdirSync(dir, { recursive: true });
-	} catch {}
-});
-electron.ipcMain.handle("read-member", async (_, id) => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const memberPath = `${vaultRoot}/.amethyst/members/${id}.json`;
-	try {
-		const content = node_fs.default.readFileSync(memberPath, "utf-8");
-		return JSON.parse(content);
-	} catch {
-		return null;
-	}
-});
-electron.ipcMain.handle("write-member", async (_, member) => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const memberPath = `${vaultRoot}/.amethyst/members/${member.id}.json`;
-	node_fs.default.writeFileSync(memberPath, JSON.stringify(member, null, 2));
-});
-electron.ipcMain.handle("delete-member", async (_, id) => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const memberPath = `${vaultRoot}/.amethyst/members/${id}.json`;
-	try {
-		node_fs.default.unlinkSync(memberPath);
-	} catch {}
-});
-electron.ipcMain.handle("list-members", async () => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const dir = `${vaultRoot}/.amethyst/members`;
-	try {
-		return node_fs.default.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => f.replace(".json", ""));
-	} catch {
-		return [];
-	}
-});
-electron.ipcMain.handle("read-entry", async (_, id) => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const entryPath = `${vaultRoot}/.amethyst/entries/${id}.json`;
-	try {
-		const content = node_fs.default.readFileSync(entryPath, "utf-8");
-		return JSON.parse(content);
-	} catch {
-		return null;
-	}
-});
-electron.ipcMain.handle("write-entry", async (_, entry) => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const entryPath = `${vaultRoot}/.amethyst/entries/${entry.id}.json`;
-	node_fs.default.writeFileSync(entryPath, JSON.stringify(entry, null, 2));
-});
-electron.ipcMain.handle("delete-entry", async (_, id) => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const entryPath = `${vaultRoot}/.amethyst/entries/${id}.json`;
-	try {
-		node_fs.default.unlinkSync(entryPath);
-	} catch {}
-});
-electron.ipcMain.handle("list-entries", async () => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const dir = `${vaultRoot}/.amethyst/entries`;
-	try {
-		const files = node_fs.default.readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
-		const entries = [];
-		for (const f of files) {
-			const content = node_fs.default.readFileSync(`${dir}/${f}`, "utf-8");
-			entries.push(JSON.parse(content));
-		}
-		return entries.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-	} catch {
-		return [];
-	}
-});
-electron.ipcMain.handle("get-next-entry-id", async () => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const entriesPath = `${vaultRoot}/.amethyst/entries`;
-	try {
-		const files = node_fs.default.readdirSync(entriesPath).filter((f) => f.endsWith(".json"));
-		if (files.length === 0) return "e-1";
-		const nums = files.map((f) => {
-			const match = f.replace(".json", "").match(/^e-(\d+)$/);
-			return match ? parseInt(match[1], 10) : -1;
+	if (vaultPath === void 0 || vaultPath === null) {
+		vaultRoot = void 0;
+		writeVaultConfig({
+			vaultPath: void 0,
+			currentMemberId: void 0
 		});
-		return `e-${Math.max(...nums, -1) + 1}`;
-	} catch {
-		return "e-1";
+		return;
 	}
+	const dir = existingDirectory(vaultPath);
+	if (!dir) throw new Error("That folder does not exist.");
+	const previous = readVaultConfig().vaultPath;
+	vaultRoot = dir;
+	rememberRecentVault(dir);
+	writeVaultConfig({
+		vaultPath: dir,
+		...previous === dir ? {} : { currentMemberId: void 0 }
+	});
 });
-electron.ipcMain.handle("get-next-member-id", async () => {
-	if (!vaultRoot) throw new Error("Vault root not initialized");
-	const membersPath = `${vaultRoot}/.amethyst/members`;
-	try {
-		const files = node_fs.default.readdirSync(membersPath).filter((f) => f.endsWith(".json"));
-		if (files.length === 0) return "m-1";
-		const nums = files.map((f) => {
-			const match = f.replace(".json", "").match(/^m-(\d+)$/);
-			return match ? parseInt(match[1], 10) : -1;
-		});
-		return `m-${Math.max(...nums, -1) + 1}`;
-	} catch {
-		return "m-1";
-	}
+electron.ipcMain.handle("load-system-metadata", () => {
+	return readJson(amethystPath("system.json")) ?? defaultSystemMetadata();
 });
-electron.ipcMain.handle("get-current-member-id", async () => {
+electron.ipcMain.handle("save-system-metadata", (_, data) => {
+	node_fs.default.writeFileSync(amethystPath("system.json"), JSON.stringify(data, null, 2));
+});
+electron.ipcMain.handle("ensure-vault-structure", () => {
+	for (const dir of [
+		"members",
+		"attachments",
+		"entries",
+		"settings"
+	]) node_fs.default.mkdirSync(amethystPath(dir), { recursive: true });
+});
+electron.ipcMain.handle("read-member", (_, id) => {
+	return readJson(amethystPath("members", `${assertSafeId(id)}.json`));
+});
+electron.ipcMain.handle("write-member", (_, member) => {
+	const id = assertSafeId(member?.id);
+	node_fs.default.mkdirSync(amethystPath("members"), { recursive: true });
+	node_fs.default.writeFileSync(amethystPath("members", `${id}.json`), JSON.stringify(member, null, 2));
+});
+electron.ipcMain.handle("delete-member", (_, id) => {
+	node_fs.default.rmSync(amethystPath("members", `${assertSafeId(id)}.json`), { force: true });
+});
+electron.ipcMain.handle("list-members", () => listJsonIds(amethystPath("members")));
+electron.ipcMain.handle("get-next-member-id", () => {
+	return nextSequentialId("m", listJsonIds(amethystPath("members")));
+});
+electron.ipcMain.handle("read-entry", (_, id) => {
+	return readJson(amethystPath("entries", `${assertSafeId(id)}.json`));
+});
+electron.ipcMain.handle("write-entry", (_, entry) => {
+	const id = assertSafeId(entry?.id);
+	node_fs.default.mkdirSync(amethystPath("entries"), { recursive: true });
+	node_fs.default.writeFileSync(amethystPath("entries", `${id}.json`), JSON.stringify(entry, null, 2));
+});
+electron.ipcMain.handle("delete-entry", (_, id) => {
+	node_fs.default.rmSync(amethystPath("entries", `${assertSafeId(id)}.json`), { force: true });
+});
+electron.ipcMain.handle("list-entries", () => {
+	const dir = amethystPath("entries");
+	return listJsonIds(dir).map((id) => readJson(node_path.default.join(dir, `${id}.json`))).filter(Boolean).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+});
+electron.ipcMain.handle("get-next-entry-id", () => {
+	return nextSequentialId("e", listJsonIds(amethystPath("entries")));
+});
+electron.ipcMain.handle("get-current-member-id", () => {
 	if (!vaultRoot) return void 0;
 	return readVaultConfig().currentMemberId;
 });
-electron.ipcMain.handle("set-current-member-id", async (_, id) => {
+electron.ipcMain.handle("set-current-member-id", (_, id) => {
 	if (!vaultRoot) return;
-	const config = readVaultConfig();
-	config.currentMemberId = id;
-	writeVaultConfig(config);
+	writeVaultConfig({ currentMemberId: id === void 0 ? void 0 : assertSafeId(id) });
 });
-electron.ipcMain.handle("get-recent-vaults", async () => {
-	return getRecentVaults();
+electron.ipcMain.handle("get-recent-vaults", () => {
+	return (readVaultConfig().recentVaults || []).filter((p) => existingDirectory(p));
 });
-electron.ipcMain.handle("record-recent-vault", async (_, vaultPath) => {
-	recordRecentVault(vaultPath);
+electron.ipcMain.handle("record-recent-vault", (_, vaultPath) => {
+	const dir = existingDirectory(vaultPath);
+	if (dir) rememberRecentVault(dir);
 });
 electron.ipcMain.handle("validate-vault", async (_, vaultPath) => {
-	let exists;
 	try {
-		exists = node_fs.default.existsSync(vaultPath);
+		if (!node_fs.default.existsSync(vaultPath)) return {
+			valid: false,
+			error: "Path does not exist",
+			isExisting: false
+		};
+		if (!node_fs.default.statSync(vaultPath).isDirectory()) return {
+			valid: false,
+			error: "Path is not a directory",
+			isExisting: false
+		};
+		if (node_fs.default.readdirSync(vaultPath).length === 0) return {
+			valid: true,
+			isExisting: false
+		};
+		if (node_fs.default.existsSync(node_path.default.join(vaultPath, ".amethyst", "members"))) return {
+			valid: true,
+			isExisting: true
+		};
+		return {
+			valid: false,
+			error: "Path contains files but is not a valid vault (missing .amethyst/members directory)",
+			isExisting: true
+		};
 	} catch {
 		return {
 			valid: false,
 			error: "Unable to access path"
 		};
 	}
-	if (!exists) return {
-		valid: false,
-		error: "Path does not exist",
-		isExisting: false
-	};
-	let isDirectory;
-	try {
-		isDirectory = node_fs.default.statSync(vaultPath).isDirectory();
-	} catch {
-		return {
-			valid: false,
-			error: "Unable to access path"
-		};
-	}
-	if (!isDirectory) return {
-		valid: false,
-		error: "Path is not a directory",
-		isExisting: false
-	};
-	let files;
-	try {
-		files = node_fs.default.readdirSync(vaultPath);
-	} catch {
-		return {
-			valid: false,
-			error: "Unable to read directory"
-		};
-	}
-	if (files.length === 0) return {
-		valid: true,
-		isExisting: false
-	};
-	if (node_fs.default.existsSync(node_path.default.join(vaultPath, ".amethyst", "members"))) return {
-		valid: true,
-		isExisting: true
-	};
-	return {
-		valid: false,
-		error: "Path contains files but is not a valid vault (missing .amethyst/members directory)",
-		isExisting: true
-	};
 });
+function resolvePreloadPath() {
+	for (const name of ["preload.js", "preload.cjs"]) {
+		const candidate = node_path.default.join(__dirname, name);
+		if (node_fs.default.existsSync(candidate)) return candidate;
+	}
+	console.error(`Preload script not found in ${__dirname}. The vault picker will not work.`);
+	return node_path.default.join(__dirname, "preload.js");
+}
 function createWindow() {
 	const mainWindow = new electron.BrowserWindow({
 		width: 1200,
 		height: 800,
-		webPreferences: { preload: node_path.default.join(__dirname, "preload.cjs") }
+		webPreferences: {
+			preload: resolvePreloadPath(),
+			contextIsolation: true,
+			nodeIntegration: false,
+			sandbox: true
+		}
 	});
-	if (!electron.app.isPackaged) mainWindow.loadURL("http://localhost:1420");
-	else mainWindow.loadFile(node_path.default.join(__dirname, "index.html"));
+	mainWindow.webContents.on("preload-error", (_event, preloadPath, error) => {
+		console.error(`Preload script failed to load (${preloadPath}):`, error);
+	});
+	mainWindow.loadURL("http://localhost:1422");
 	if (!electron.app.isPackaged) mainWindow.webContents.openDevTools();
 }
 electron.app.whenReady().then(() => {
